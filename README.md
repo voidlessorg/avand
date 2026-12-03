@@ -21,13 +21,5 @@
 
 ## شبکه‌ی مرکزی آوند (کپچا + به‌روزرسانی)
 پنل مدیریت ← «شبکه‌ی مرکزی»: روشن = دروازه‌ی کپچا (VoidCaptcha) + به‌روزرسانی خودکار از گیت‌هاب. خاموش = حالت کاملاً لوکال، بدون کپچا و **بدون به‌روزرسانی** (قطع دسترسی از شبکه‌ی مرکزی).
-
-## انتشار نسخه‌ی جدید با به‌روزرسانی خودکار (مخزن: voidlessorg/avand)
-1. `avand-tools.exe keygen` ← کلید عمومی و خصوصی (خصوصی را مخفی نگه دارید).
-2. بیلد: `go build -ldflags "-s -w -H windowsgui -X main.Version=1.0.1 -X main.UpdateRepo=OWNER/REPO -X main.UpdatePubKey=<PUBLIC>" -o avand.exe .`
-3. `avand-tools.exe sign avand.exe v1.0.1 <PRIVATE>` ← فایل `avand.exe.sig`
-4. (نسخه‌ی ۱.۰.۰ از قبل امضا شده: `dist/avand.exe` و `dist/avand.exe.sig`.) در GitHub یک Release با تگ `v1.0.1` بسازید و `avand.exe` و `avand.exe.sig` را پیوست کنید. نسخه‌ی نصب‌شده امضا را بررسی و خودش را عوض می‌کند.
-(برای نصاب جدید: آیکون در `icon_windows_amd64.syso`، نصاب در پوشه‌ی `installer/` با `avand.exe` کنار آن.)
-
 ## فونت
 فونت وزیرمتن (Regular/Bold/Black) و فونت دست‌نویس «دست‌نویس» داخل برنامه جاسازی شده‌اند؛ نیازی به اینترنت یا نصب جداگانه نیست.
