@@ -186,6 +186,7 @@ func main() {
 		fmt.Sscan(p, &a.cfg.Port)
 	}
 	a.hostname, _ = os.Hostname()
+	a.cleanStoreTmp()
 	removeOldExe()
 	if os.Getenv("AVAND_RESTART") != "1" && os.Getenv("AVAND_PORT") == "" {
 		if p := runningInstance(a.cfg.Port); p != 0 { // نمونه‌ی دیگری در حال اجراست: فقط مرورگر را باز کن

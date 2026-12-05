@@ -18,6 +18,7 @@ type User struct {
 	Admin   bool   `json:"admin"`
 	Active  bool   `json:"active"`
 	Quota   int64  `json:"quota"` // بایت؛ ۰ = نامحدود
+	Store   string `json:"store,omitempty"` // مسیر ذخیره‌ی فایل‌های جدید این کاربر؛ خالی = پوشه‌ی پیش‌فرض
 	Created int64  `json:"created"`
 }
 
@@ -47,6 +48,7 @@ type File struct {
 	Created int64  `json:"created"`
 	Taken   int64  `json:"taken"` // زمان تغییر فایل روی دستگاه فرستنده (برای مرتب‌سازی عکس‌ها)
 	Folder  string `json:"folder"`
+	Dir     string `json:"dir,omitempty"` // پوشه‌ای که این فایل در آن ذخیره شده؛ خالی = <data>/files
 }
 
 type Folder struct {
@@ -65,6 +67,7 @@ type DB struct {
 	Session []*Session `json:"sessions"`
 	Files   []*File    `json:"files"`
 	Folders []*Folder  `json:"folders"`
+	FTPs    []*FTPServer `json:"ftps"`
 	// تنظیمات سراسری (فقط مدیر)
 	CentralOff bool `json:"central_off"` // true = قطع از «شبکه‌ی مرکزی آوند»: کپچا خاموش، بدون به‌روزرسانی خودکار
 	NoAutoUpd  bool `json:"no_auto_update"`

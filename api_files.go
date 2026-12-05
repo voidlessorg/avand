@@ -147,8 +147,21 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cur := a.db.userByID(u.ID)
-	quota, used := cur.Quota, a.db.usedBytes(u.ID)
+	quota, used, store := cur.Quota, a.db.usedBytes(u.ID), cur.Store
 	a.db.mu.RUnlock()
+	var srv *FTPServer
+	var storeDir string
+	var err error
+	if fid, ok := ftpID(store); ok {
+		if srv = a.ftpCopy(fid); srv == nil {
+			fail(w, 500, "سرور FTP شما تنظیم نشده؛ به مدیر خبر دهید.")
+			return
+		}
+		storeDir = filepath.Join(a.dir, "tmp") // اول محلی دریافت می‌شود، بعد به FTP می‌رود
+	} else if storeDir, err = a.ensureStore(store); err != nil {
+		fail(w, 500, "مسیر ذخیره‌ی شما در دسترس نیست؛ به مدیر خبر دهید.")
+		return
+	}
 	remaining := int64(-1)
 	if quota > 0 {
 		remaining = quota - used
@@ -159,7 +172,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	a.uploads.Add(1)
 	defer a.uploads.Add(-1)
-	tmp, err := os.CreateTemp(filepath.Join(a.dir, "tmp"), "up-*")
+	tmp, err := os.CreateTemp(storeDir, ".up-*") // کنار مقصد، تا rename بین درایوها هم کار کند
 	if err != nil {
 		fail(w, 500, "خطا در ذخیره‌ی فایل.")
 		return
@@ -185,30 +198,53 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request) {
 	if taken <= 0 || taken > now()+86400 {
 		taken = now()
 	}
+	if srv != nil { // ارسال به FTP (بیرون از قفل چون کند است)
+		err := srv.put(id, tmp.Name())
+		os.Remove(tmp.Name())
+		if err != nil {
+			fail(w, 502, "ارسال به سرور FTP ناموفق بود: "+err.Error())
+			return
+		}
+	}
 	a.db.mu.Lock()
 	if quota > 0 && a.db.usedBytes(u.ID)+n > quota { // رقابت چند آپلود همزمان
 		a.db.mu.Unlock()
-		os.Remove(tmp.Name())
+		if srv != nil {
+			srv.delMany([]string{id})
+		} else {
+			os.Remove(tmp.Name())
+		}
 		fail(w, 413, "فضای ذخیره‌سازی شما کافی نیست.")
 		return
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(a.dir, "files", id)); err != nil {
-		a.db.mu.Unlock()
-		os.Remove(tmp.Name())
-		fail(w, 500, "خطا در ذخیره‌ی فایل.")
-		return
+	if srv == nil {
+		if err := os.Rename(tmp.Name(), filepath.Join(storeDir, id)); err != nil {
+			a.db.mu.Unlock()
+			os.Remove(tmp.Name())
+			fail(w, 500, "خطا در ذخیره‌ی فایل.")
+			return
+		}
 	}
 	f := &File{ID: id, Owner: u.ID, Name: name, Mime: mt, Kind: kind, Size: n, Created: now(), Taken: taken, Folder: folder}
+	if srv != nil {
+		f.Dir = store
+	} else if store != "" {
+		f.Dir = storeDir
+	}
 	a.db.Files = append(a.db.Files, f)
 	a.db.touch()
 	a.db.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true, "file": f})
 }
 
-func (a *App) removeFileData(id string) {
-	_ = os.Remove(filepath.Join(a.dir, "files", id))
-	_ = os.Remove(filepath.Join(a.dir, "thumbs", id+".jpg"))
+// مسیر واقعیِ فایل روی دیسک (فایل‌های قدیمی بدون Dir در پوشه‌ی پیش‌فرض‌اند)
+func (a *App) filePath(f *File) string {
+	if f.Dir != "" {
+		return filepath.Join(f.Dir, f.ID)
+	}
+	return filepath.Join(a.dir, "files", f.ID)
 }
+
 
 func (a *App) deleteFiles(w http.ResponseWriter, r *http.Request) {
 	u := a.needUser(w, r)
@@ -225,12 +261,12 @@ func (a *App) deleteFiles(w http.ResponseWriter, r *http.Request) {
 	for _, id := range b.IDs {
 		set[id] = true
 	}
-	var gone []string
+	var gone []File
 	a.db.mu.Lock()
 	keep := a.db.Files[:0]
 	for _, f := range a.db.Files {
 		if set[f.ID] && f.Owner == u.ID {
-			gone = append(gone, f.ID)
+			gone = append(gone, *f)
 			continue
 		}
 		keep = append(keep, f)
@@ -238,9 +274,7 @@ func (a *App) deleteFiles(w http.ResponseWriter, r *http.Request) {
 	a.db.Files = keep
 	a.db.touch()
 	a.db.mu.Unlock()
-	for _, id := range gone {
-		a.removeFileData(id)
-	}
+	a.removeFilesData(gone)
 	writeJSON(w, 200, map[string]any{"ok": true, "deleted": len(gone)})
 }
 
@@ -413,7 +447,7 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	fh, err := os.Open(filepath.Join(a.dir, "files", cp.ID))
+	fh, err := a.openFile(&cp)
 	if err != nil {
 		http.NotFound(w, r)
 		return

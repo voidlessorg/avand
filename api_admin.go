@@ -33,6 +33,7 @@ func (a *App) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/settings", a.adminSettingsSet)
 	mux.HandleFunc("POST /api/admin/update/check", a.adminUpdateCheck)
 	mux.HandleFunc("POST /api/admin/quit", a.adminQuit)
+	a.ftpAdminRoutes(mux)
 }
 
 func (a *App) adminStats(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +61,8 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 		Admin   bool   `json:"admin"`
 		Active  bool   `json:"active"`
 		Quota   int64  `json:"quota"`
+		Store   string `json:"store"`
+		Free    int64  `json:"free"`
 		Used    int64  `json:"used"`
 		Files   int    `json:"files"`
 		Created int64  `json:"created"`
@@ -67,7 +70,10 @@ func (a *App) adminUsers(w http.ResponseWriter, r *http.Request) {
 	a.db.mu.RLock()
 	out := []row{}
 	for _, u := range a.db.Users {
-		x := row{ID: u.ID, Name: u.Name, Admin: u.Admin, Active: u.Active, Quota: u.Quota, Created: u.Created}
+		x := row{ID: u.ID, Name: u.Name, Admin: u.Admin, Active: u.Active, Quota: u.Quota, Store: u.Store, Created: u.Created}
+		if _, isFTP := ftpID(u.Store); !isFTP {
+			x.Free, _ = diskFree(a.storeOrDefault(u.Store))
+		}
 		for _, f := range a.db.Files {
 			if f.Owner == u.ID {
 				x.Used += f.Size
@@ -89,11 +95,21 @@ func (a *App) adminUserSet(w http.ResponseWriter, r *http.Request) {
 	}
 	var b struct {
 		ID     string `json:"id"`
-		Quota  *int64 `json:"quota"`
-		Active *bool  `json:"active"`
+		Quota  *int64  `json:"quota"`
+		Active *bool   `json:"active"`
+		Store  *string `json:"store"` // مسیر مطلق؛ رشته‌ی خالی = پیش‌فرض
 	}
 	if !decodeJSON(w, r, &b) {
 		return
+	}
+	var newStore string
+	if b.Store != nil { // بیرون از قفل: خودش به db نیاز دارد (سرور FTP) و RWMutex ری‌اینترنت نیست
+		p, err := a.validateStore(*b.Store)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		newStore = p
 	}
 	a.db.mu.Lock()
 	defer a.db.mu.Unlock()
@@ -108,6 +124,9 @@ func (a *App) adminUserSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.Quota = *b.Quota
+	}
+	if b.Store != nil {
+		u.Store = newStore
 	}
 	if b.Active != nil {
 		if !*b.Active && u.ID == me.ID {
@@ -142,7 +161,7 @@ func (a *App) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "حساب خودتان را نمی‌توانید حذف کنید.")
 		return
 	}
-	var gone []string
+	var gone []File
 	a.db.mu.Lock()
 	if a.db.userByID(b.ID) == nil {
 		a.db.mu.Unlock()
@@ -159,7 +178,7 @@ func (a *App) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	fs := a.db.Files[:0]
 	for _, f := range a.db.Files {
 		if f.Owner == b.ID {
-			gone = append(gone, f.ID)
+			gone = append(gone, *f)
 		} else {
 			fs = append(fs, f)
 		}
@@ -181,9 +200,7 @@ func (a *App) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	a.db.Session = ss
 	a.db.touch()
 	a.db.mu.Unlock()
-	for _, id := range gone {
-		a.removeFileData(id)
-	}
+	a.removeFilesData(gone)
 	writeJSON(w, 200, map[string]any{"ok": true, "files_deleted": len(gone)})
 }
 

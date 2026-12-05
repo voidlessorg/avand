@@ -177,7 +177,11 @@ func (a *App) serveThumb(w http.ResponseWriter, r *http.Request) {
 	cache := filepath.Join(a.dir, "thumbs", cp.ID+".jpg")
 	if _, err := os.Stat(cache); err != nil {
 		thumbSem <- struct{}{}
-		err := makeThumb(filepath.Join(a.dir, "files", cp.ID), cache, cp.Mime)
+		src, done, err := a.localCopy(&cp)
+		if err == nil {
+			err = makeThumb(src, cache, cp.Mime)
+			done()
+		}
 		<-thumbSem
 		if err != nil {
 			http.NotFound(w, r)
